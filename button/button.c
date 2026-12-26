@@ -106,7 +106,7 @@ QueueHandle_t button_init(unsigned long long pin_select) {
     }
 
     // Configure the pins
-    gpio_config_t io_conf;
+    gpio_config_t io_conf = {0};
     io_conf.mode = GPIO_MODE_INPUT;
     io_conf.pin_bit_mask = pin_select;
     io_conf.intr_type = GPIO_INTR_DISABLE;
@@ -122,6 +122,10 @@ QueueHandle_t button_init(unsigned long long pin_select) {
 
     // Initialize global state and queue
     debounce = calloc(pin_count, sizeof(debounce_t));
+    if (debounce == NULL) {
+        pin_count = -1;
+        return NULL;
+    }
     queue = xQueueCreate(4, sizeof(button_event_t));
 
     // Scan the pin map to determine each pin number, populate the state

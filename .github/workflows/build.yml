@@ -10,6 +10,8 @@ on:
       - 'partitions.csv'
       - 'CMakeLists.txt'
       - 'sdkconfig'
+      - 'sdkconfig.defaults'
+      - 'main/idf_component.yml'
   pull_request:
     branches: [master]
     paths:
@@ -19,10 +21,12 @@ on:
       - 'partitions.csv'
       - 'CMakeLists.txt'
       - 'sdkconfig'
+      - 'sdkconfig.defaults'
+      - 'main/idf_component.yml'
 
 jobs:
   build:
-    name: Build firmware (ESP-IDF v5.4.4)
+    name: Build firmware (ESP-IDF v6.1.1)
     runs-on: ubuntu-latest
 
     steps:
@@ -34,7 +38,7 @@ jobs:
       - name: Build with ESP-IDF
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.4.4
+          esp_idf_version: v6.1.1
           target: esp32
           # merge-bin output is a bare filename so esptool (which runs from
           # build/) writes it as build/ESP32-NTRIP-DUO-flash.bin

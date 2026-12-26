@@ -134,7 +134,6 @@ static void handle_sta_disconnected(void *esp_netif, esp_event_base_t base, int3
         case WIFI_REASON_AUTH_EXPIRE:
         case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
         case WIFI_REASON_AUTH_FAIL:
-        case WIFI_REASON_ASSOC_EXPIRE:
         case WIFI_REASON_HANDSHAKE_TIMEOUT:
             reason = "AUTH";
             break;
@@ -234,7 +233,7 @@ static void handle_sta_lost_ip(void *esp_netif, esp_event_base_t base, int32_t e
 }
 
 static void handle_ap_sta_ip_assigned(void *esp_netif, esp_event_base_t base, int32_t event_id, void *event_data) {
-    const ip_event_ap_staipassigned_t *event = (const ip_event_ap_staipassigned_t *) event_data;
+    const ip_event_assigned_ip_to_client_t *event = (const ip_event_assigned_ip_to_client_t *) event_data;
 
     ESP_LOGI(TAG, "IP_EVENT_AP_STAIPASSIGNED: ip: " IPSTR, IP2STR(&event->ip));
     uart_nmea("$PESP,WIFI,AP,STA_IP_ASSIGNED," IPSTR, IP2STR(&event->ip));
@@ -266,7 +265,7 @@ void wifi_init() {
         esp_netif_ip_info_t ip_info_ap;
         config_get_primitive(CONF_ITEM(KEY_CONFIG_WIFI_AP_GATEWAY), &ip_info_ap.ip);
         ip_info_ap.gw = ip_info_ap.ip;
-        uint8_t subnet = config_get_u8(CONF_ITEM(KEY_CONFIG_WIFI_STA_SUBNET));
+        uint8_t subnet = config_get_u8(CONF_ITEM(KEY_CONFIG_WIFI_AP_SUBNET));
         ip_info_ap.netmask.addr = esp_netif_htonl(0xffffffffu << (32u - subnet));
 
         esp_netif_dhcps_stop(esp_netif_ap);
@@ -281,7 +280,7 @@ void wifi_init() {
         if (ap_ssid_len == 0) {
             // Generate a default AP SSID based on MAC address and store
             uint8_t mac[6];
-            esp_wifi_get_mac(ESP_IF_WIFI_AP, mac);
+            esp_wifi_get_mac(WIFI_IF_AP, mac);
             snprintf((char *) config_ap.ap.ssid, sizeof(config_ap.ap.ssid), "ESP_XBee_%02X%02X%02X",
                     mac[3], mac[4], mac[5]);
             config_ap.ap.ssid_len = strlen((char *) config_ap.ap.ssid);
@@ -320,7 +319,7 @@ void wifi_init() {
             esp_netif_ip_info_t ip_info_sta;
             config_get_primitive(CONF_ITEM(KEY_CONFIG_WIFI_STA_IP), &ip_info_sta.ip);
             config_get_primitive(CONF_ITEM(KEY_CONFIG_WIFI_STA_GATEWAY), &ip_info_sta.gw);
-            uint8_t subnet = config_get_u8(CONF_ITEM(KEY_CONFIG_WIFI_STA_SUBNET));
+            uint8_t subnet = config_get_u8(CONF_ITEM(KEY_CONFIG_WIFI_AP_SUBNET));
             ip_info_sta.netmask.addr = esp_netif_htonl(0xffffffffu << (32u - subnet));
 
             esp_netif_dns_info_t dns_info_sta_main, dns_info_sta_backup;
@@ -363,7 +362,7 @@ void wifi_init() {
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_STADISCONNECTED, &handle_ap_sta_disconnected, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &handle_sta_got_ip, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, &handle_sta_lost_ip, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, &handle_ap_sta_ip_assigned, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT, &handle_ap_sta_ip_assigned, NULL));
 
     // Configure and connect
     wifi_mode_t wifi_mode;
@@ -380,16 +379,16 @@ void wifi_init() {
     ESP_ERROR_CHECK(esp_wifi_set_mode(wifi_mode));
 
     if (ap_enable) {
-        ESP_ERROR_CHECK(esp_wifi_set_config(ESP_IF_WIFI_AP, &config_ap));
-        ESP_ERROR_CHECK(esp_wifi_set_bandwidth(ESP_IF_WIFI_AP, WIFI_BW_HT20));
+        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &config_ap));
+        ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20));
 
         config_color_t ap_led_color = config_get_color(CONF_ITEM(KEY_CONFIG_WIFI_AP_COLOR));
         if (ap_led_color.rgba != 0) status_led_ap = status_led_add(ap_led_color.rgba, STATUS_LED_STATIC, 500, 2000, 0);
     }
 
     if (sta_enable) {
-        ESP_ERROR_CHECK(esp_wifi_set_config(ESP_IF_WIFI_STA, &config_sta));
-        ESP_ERROR_CHECK(esp_wifi_set_bandwidth(ESP_IF_WIFI_STA, WIFI_BW_HT20));
+        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config_sta));
+        ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20));
 
         // Keep track of connection for RSSI indicator, but suspend until connected
         xTaskCreate(wifi_sta_status_task, "wifi_sta_status", 2048, NULL, TASK_PRIORITY_WIFI_STATUS, &sta_status_task);
@@ -478,6 +477,10 @@ wifi_ap_record_t *wifi_scan(uint16_t *number) {
     }
 
     wifi_ap_record_t *ap_records = (wifi_ap_record_t *) malloc(*number * sizeof(wifi_ap_record_t));
+    if (ap_records == NULL) {
+        *number = 0;
+        return NULL;
+    }
     esp_wifi_scan_get_ap_records(number, ap_records);
 
     return ap_records;

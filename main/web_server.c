@@ -165,14 +165,42 @@ static esp_err_t json_response(httpd_req_t *req, cJSON *root) {
     return ESP_OK;
 }
 
+static bool consttime_str_eq(const char *a, const char *b) {
+    if (a == NULL || b == NULL) return false;
+    size_t len_a = strlen(a);
+    size_t len_b = strlen(b);
+    size_t max_len = len_a > len_b ? len_a : len_b;
+    unsigned char diff = (unsigned char)(len_a != len_b);
+    for (size_t i = 0; i < max_len; i++) {
+        unsigned char ca = i < len_a ? (unsigned char)a[i] : 0;
+        unsigned char cb = i < len_b ? (unsigned char)b[i] : 0;
+        diff |= (unsigned char)(ca ^ cb);
+    }
+    return diff == 0;
+}
+
 static esp_err_t basic_auth(httpd_req_t *req) {
-    int authorization_length = httpd_req_get_hdr_value_len(req, "Authorization") + 1;
-    if (authorization_length == 0) goto _auth_required;
+    if (basic_authentication == NULL) goto _auth_required;
 
+    size_t auth_val_len = httpd_req_get_hdr_value_len(req, "Authorization");
+    if (auth_val_len == 0) goto _auth_required;
+
+    size_t authorization_length = auth_val_len + 1;
     char *authorization_header = malloc(authorization_length);
-    httpd_req_get_hdr_value_str(req, "Authorization", authorization_header, authorization_length);
+    if (authorization_header == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate memory for Authorization header");
+        goto _auth_required;
+    }
 
-    bool authenticated = strcasecmp(basic_authentication, authorization_header) == 0;
+    if (httpd_req_get_hdr_value_str(req, "Authorization", authorization_header, authorization_length) != ESP_OK) {
+        free(authorization_header);
+        goto _auth_required;
+    }
+
+    // Compare "Basic " scheme case-insensitively (RFC 7235), then Base64 token exactly in constant time.
+    bool authenticated = (strncasecmp(authorization_header, "Basic ", 6) == 0) &&
+            (strncasecmp(basic_authentication, "Basic ", 6) == 0) &&
+            consttime_str_eq(basic_authentication + 6, authorization_header + 6);
     free(authorization_header);
 
     if (authenticated) return ESP_OK;
@@ -629,10 +657,15 @@ static esp_err_t file_check_etag_hash(httpd_req_t *req, char *file_hash_path, ch
     snprintf(etag, etag_size, "\"%08lX\"", crc);
 
     // Compare to header sent by client
-    size_t if_none_match_length = httpd_req_get_hdr_value_len(req, "If-None-Match") + 1;
-    if (if_none_match_length > 1) {
+    size_t if_none_match_val_len = httpd_req_get_hdr_value_len(req, "If-None-Match");
+    if (if_none_match_val_len > 0) {
+        size_t if_none_match_length = if_none_match_val_len + 1;
         char *if_none_match = malloc(if_none_match_length);
-        httpd_req_get_hdr_value_str(req, "If-None-Match", if_none_match, if_none_match_length);
+        if (if_none_match == NULL) return ESP_ERR_NO_MEM;
+        if (httpd_req_get_hdr_value_str(req, "If-None-Match", if_none_match, if_none_match_length) != ESP_OK) {
+            free(if_none_match);
+            return ESP_ERR_INVALID_ARG;
+        }
 
         bool header_match = strcmp(etag, if_none_match) == 0;
 
@@ -666,9 +699,15 @@ static esp_err_t file_get_handler(httpd_req_t *req) {
         return ESP_FAIL;
     }, "Filename too long")
 
+    if (strstr(file_name, "..") != NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid path");
+        return ESP_FAIL;
+    }
+
     // If name has trailing '/', respond with index page
-    if (strlen(file_name) > 0 && file_name[strlen(file_name) - 1] == '/' && strlen(file_name) + strlen("index.html") < FILE_PATH_MAX) {
-        strcpy(&file_name[strlen(file_name)], "index.html");
+    if (strlen(file_name) > 0 && file_name[strlen(file_name) - 1] == '/' &&
+            strlen(file_path) + strlen("index.html") < sizeof(file_path)) {
+        strlcat(file_path, "index.html", sizeof(file_path));
         httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     }
 
@@ -695,8 +734,8 @@ static esp_err_t file_get_handler(httpd_req_t *req) {
     // to avoid buffer overflow from the combined .gz.crc suffix length
     char etag[8 + 2 + 1] = "";
     if (!use_gz) {
-        strcpy(file_hash_path, file_path);
-        strcpy(&file_hash_path[strlen(file_hash_path)], FILE_HASH_SUFFIX);
+        strlcpy(file_hash_path, file_path, sizeof(file_hash_path));
+        strlcat(file_hash_path, FILE_HASH_SUFFIX, sizeof(file_hash_path));
         if (file_check_etag_hash(req, file_hash_path, etag, sizeof(etag)) == ESP_OK) {
             httpd_resp_set_status(req, "304 Not Modified");
             httpd_resp_send(req, NULL, 0);
@@ -773,10 +812,11 @@ static esp_err_t config_get_handler(httpd_req_t *req) {
                 // Get length
                 ESP_ERROR_CHECK_WITHOUT_ABORT(config_get_str_blob(item, NULL, &length));
                 string = calloc(1, length + 1);
-
-                // Get value
-                ESP_ERROR_CHECK_WITHOUT_ABORT(config_get_str_blob(item, string, &length));
-                string[length] = '\0';
+                if (string != NULL) {
+                    // Get value
+                    ESP_ERROR_CHECK_WITHOUT_ABORT(config_get_str_blob(item, string, &length));
+                    string[length] = '\0';
+                }
                 break;
             case CONFIG_ITEM_TYPE_COLOR:
                 // Convert to hex
@@ -962,8 +1002,12 @@ static esp_err_t serial_post_handler(httpd_req_t *req) {
         ESP_LOGI(TAG, "Received serial command: %s", command);
 
         // Append newline characters for the transmission
-        char* command_with_newline;
-        asprintf(&command_with_newline, "%s\r\n", command);
+        char *command_with_newline = NULL;
+        if (asprintf(&command_with_newline, "%s\r\n", command) < 0 || command_with_newline == NULL) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+            cJSON_Delete(root);
+            return ESP_FAIL;
+        }
 
         // *** Use the project's custom uart_write function ***
         uart_write(command_with_newline, strlen(command_with_newline));
@@ -1129,10 +1173,11 @@ static httpd_handle_t web_server_start(void)
 {
     config_get_primitive(CONF_ITEM(KEY_CONFIG_ADMIN_AUTH), &auth_method);
     if (auth_method == AUTH_METHOD_BASIC) {
-        char *username, *password;
-        config_get_str_blob_alloc(CONF_ITEM(KEY_CONFIG_ADMIN_USERNAME), (void **) &username);
-        config_get_str_blob_alloc(CONF_ITEM(KEY_CONFIG_ADMIN_PASSWORD), (void **) &password);
-        basic_authentication = http_auth_basic_header(username, password);
+        char *username = NULL, *password = NULL;
+        if (config_get_str_blob_alloc(CONF_ITEM(KEY_CONFIG_ADMIN_USERNAME), (void **) &username) == ESP_OK &&
+                config_get_str_blob_alloc(CONF_ITEM(KEY_CONFIG_ADMIN_PASSWORD), (void **) &password) == ESP_OK) {
+            basic_authentication = http_auth_basic_header(username, password);
+        }
         free(username);
         free(password);
     }

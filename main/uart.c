@@ -125,10 +125,13 @@ int uart_nmea(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
 
-    char *nmea;
+    char *nmea = NULL;
     nmea_vasprintf(&nmea, fmt, args);
-    int l = uart_write(nmea, strlen(nmea));
-    free(nmea);
+    int l = 0;
+    if (nmea != NULL) {
+        l = uart_write(nmea, strlen(nmea));
+        free(nmea);
+    }
 
     va_end(args);
 

@@ -164,19 +164,19 @@ const config_item_t CONFIG_ITEMS[] = {
                 .def.str = ""
         },
 
-        // UART
+        // UART (defaults for 30-pin ESP32-WROOM-32D UART2)
         {
                 .key = KEY_CONFIG_UART_NUM,
                 .type = CONFIG_ITEM_TYPE_UINT8,
-                .def.uint8 = UART_NUM_0
+                .def.uint8 = UART_NUM_2
         }, {
                 .key = KEY_CONFIG_UART_TX_PIN,
                 .type = CONFIG_ITEM_TYPE_UINT8,
-                .def.uint8 = GPIO_NUM_1
+                .def.uint8 = GPIO_NUM_17
         }, {
                 .key = KEY_CONFIG_UART_RX_PIN,
                 .type = CONFIG_ITEM_TYPE_UINT8,
-                .def.uint8 = GPIO_NUM_3
+                .def.uint8 = GPIO_NUM_16
         }, {
                 .key = KEY_CONFIG_UART_RTS_PIN,
                 .type = CONFIG_ITEM_TYPE_UINT8,
@@ -523,11 +523,19 @@ esp_err_t config_get_primitive(const config_item_t *item, void *out_value) {
 }
 
 esp_err_t config_get_str_blob_alloc(const config_item_t *item, void **out_value) {
-    size_t length;
+    *out_value = NULL;
+    size_t length = 0;
     esp_err_t ret = config_get_str_blob(item, NULL, &length);
     if (ret != ESP_OK) return ret;
-    *out_value = malloc(length);
-    return config_get_str_blob(item, *out_value, &length);
+    void *buf = malloc(length);
+    if (buf == NULL) return ESP_ERR_NO_MEM;
+    ret = config_get_str_blob(item, buf, &length);
+    if (ret != ESP_OK) {
+        free(buf);
+        return ret;
+    }
+    *out_value = buf;
+    return ESP_OK;
 }
 
 esp_err_t config_get_str_blob(const config_item_t *item, void *out_value, size_t *length) {
@@ -561,7 +569,8 @@ esp_err_t config_commit() {
     return nvs_commit(config_handle);
 }
 
-static void config_restart_task() {
+static void config_restart_task(void *pvParam) {
+    (void)pvParam;
     vTaskDelay(pdMS_TO_TICKS(1000));
     esp_restart();
 }

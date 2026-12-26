@@ -70,7 +70,8 @@ char *sockaddrtostr(struct sockaddr *a) {
     }
 
     // Append port number
-    sprintf(addr_str + strlen(addr_str), ":%d", ntohs(port));
+    size_t cur_len = strlen(addr_str);
+    snprintf(addr_str + cur_len, sizeof(addr_str) - cur_len, ":%d", ntohs(port));
 
     return addr_str;
 }
@@ -115,7 +116,7 @@ int connect_socket(char *host, int port, int socktype) {
     addr_hints.ai_protocol = 0;
 
     char port_string[6];
-    sprintf(port_string, "%u", port);
+    snprintf(port_string, sizeof(port_string), "%u", (unsigned int) port);
     err = getaddrinfo(host, port_string, &addr_hints, &addr_results);
     if (err < 0) return CONNECT_SOCKET_ERROR_RESOLVE;
 
@@ -175,15 +176,29 @@ int connect_socket(char *host, int port, int socktype) {
 }
 
 char *http_auth_basic_header(const char *username, const char *password) {
-    int out;
+    if (username == NULL) username = "";
+    if (password == NULL) password = "";
+
+    size_t out = 0;
     char *user_info = NULL;
     char *digest = NULL;
     size_t n = 0;
-    asprintf(&user_info, "%s:%s", username, password);
+    if (asprintf(&user_info, "%s:%s", username, password) < 0 || user_info == NULL) {
+        return NULL;
+    }
     mbedtls_base64_encode(NULL, 0, &n, (const unsigned char *)user_info, strlen(user_info));
     digest = calloc(1, 6 + n + 1);
-    strcpy(digest, "Basic ");
-    mbedtls_base64_encode((unsigned char *)digest + 6, n, (size_t *)&out, (const unsigned char *)user_info, strlen(user_info));
+    if (digest == NULL) {
+        free(user_info);
+        return NULL;
+    }
+    memcpy(digest, "Basic ", 6);
+    if (mbedtls_base64_encode((unsigned char *)digest + 6, n, &out, (const unsigned char *)user_info, strlen(user_info)) != 0) {
+        free(digest);
+        free(user_info);
+        return NULL;
+    }
+    digest[6 + out] = '\0';
     free(user_info);
     return digest;
 }

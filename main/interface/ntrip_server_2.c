@@ -146,7 +146,7 @@ static void ntrip_server_task(void *ctx) {
 
         char *buffer = NULL;
 
-        char *host, *mountpoint, *password;
+        char *host = NULL, *mountpoint = NULL, *password = NULL;
         uint16_t port = 0;
         config_get_primitive(CONF_ITEM(KEY_CONFIG_NTRIP_SERVER_2_PORT), &port);
         config_get_str_blob_alloc(CONF_ITEM(KEY_CONFIG_NTRIP_SERVER_2_HOST), (void **) &host);
@@ -164,6 +164,7 @@ static void ntrip_server_task(void *ctx) {
         ERROR_ACTION(TAG, sock < 0, goto _error, "Could not configure socket options");
 
         buffer = malloc(BUFFER_SIZE);
+        ERROR_ACTION(TAG, buffer == NULL, goto _error, "Could not allocate NTRIP buffer");
 
         snprintf(buffer, BUFFER_SIZE, "SOURCE %s /%s" NEWLINE \
                 "Source-Agent: NTRIP %s/%s" NEWLINE \

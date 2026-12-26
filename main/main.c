@@ -29,6 +29,7 @@
 #include "freertos/task.h"
 #include "esp_system.h"
 #include "esp_log.h"
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "driver/ledc.h"
 #include "button.h"
@@ -44,7 +45,8 @@ static const char *TAG = "MAIN";
 
 static char *reset_reason_name(esp_reset_reason_t reason);
 
-static void reset_button_task() {
+static void reset_button_task(void *pvParam) {
+    (void)pvParam;
     QueueHandle_t button_queue = button_init(PIN_BIT(GPIO_NUM_0));
     gpio_set_pull_mode(GPIO_NUM_0, GPIO_PULLUP_ONLY);
     while (true) {
@@ -81,6 +83,8 @@ void app_main()
 
     stream_stats_init();
 
+    esp_event_loop_create_default();
+
     config_init();
     uart_init();
 
@@ -107,9 +111,14 @@ void app_main()
     ESP_LOGI(TAG, "║ https://github.com/incarvr6/esp32-ntrip-DUO  ║");
     ESP_LOGI(TAG, "╚══════════════════════════════════════════════╝");
 
-    esp_event_loop_create_default();
-
     vTaskDelay(pdMS_TO_TICKS(2500));
+
+    // LC29H(BS) reverts $PAIR432,1 (MSM7) back to MSM4 on cold power cycle even
+    // after $PQTMSAVEPAR*5A. Re-apply ARP 1005 + MSM7 on every boot once settled.
+    ESP_LOGI(TAG, "Sending LC29H(BS) boot config: ARP 1005 ($PAIR434,1) + MSM7 ($PAIR432,1)");
+    static const char lc29h_boot_cmds[] = "$PAIR434,1*24\r\n$PAIR432,1*22\r\n";
+    uart_write((char *)lc29h_boot_cmds, sizeof(lc29h_boot_cmds) - 1);
+
     status_led->interval = 100;
     status_led->duration = 1000;
     status_led->flashing_mode = STATUS_LED_BLINK;
@@ -143,8 +152,8 @@ void app_main()
 
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, "pool.ntp.org");
-    sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
-    sntp_set_time_sync_notification_cb(sntp_time_set_handler);
+    esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
+    esp_sntp_set_time_sync_notification_cb(sntp_time_set_handler);
     esp_sntp_init();
 
     // Heap watchdog: log every 60s, auto-restart if critically low

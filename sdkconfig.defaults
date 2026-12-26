@@ -1,4 +1,3 @@
-# Build timestamp excluded from app description SHA256.
-# This makes builds deterministic: same source = same binary SHA256,
-# so idf.py coredump-info works without needing the exact original ELF.
-CONFIG_APP_EXCLUDE_TIMESTAMP_FROM_IDFVERSION=y
+# Reproducible build: excludes build timestamp/date from app descriptor SHA256
+# so identical source produces an identical binary SHA256.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
