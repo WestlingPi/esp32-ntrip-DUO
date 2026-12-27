@@ -416,6 +416,7 @@ wifi_sta_list_t *wifi_ap_sta_list() {
 }
 
 void wifi_ap_status(wifi_ap_status_t *status) {
+    memset(status, 0, sizeof(*status));
     status->active = ap_active;
     if (!ap_active) return;
 
@@ -426,14 +427,18 @@ void wifi_ap_status(wifi_ap_status_t *status) {
     status->devices = ap_sta_list.num;
 
 
-    esp_netif_ip_info_t ip_info;
-    esp_netif_get_ip_info(esp_netif_ap, &ip_info);
-    status->ip4_addr = ip_info.ip;
+    esp_netif_ip_info_t ip_info = {0};
+    if (esp_netif_get_ip_info(esp_netif_ap, &ip_info) == ESP_OK) {
+        status->ip4_addr = ip_info.ip;
+    }
 
-    esp_netif_get_ip6_linklocal(esp_netif_ap, &status->ip6_addr);
+    if (esp_netif_get_ip6_linklocal(esp_netif_ap, &status->ip6_addr) != ESP_OK) {
+        memset(&status->ip6_addr, 0, sizeof(status->ip6_addr));
+    }
 }
 
 void wifi_sta_status(wifi_sta_status_t *status) {
+    memset(status, 0, sizeof(*status));
     status->active = sta_active;
     status->connected = sta_connected;
     if (!sta_connected) {
@@ -442,14 +447,18 @@ void wifi_sta_status(wifi_sta_status_t *status) {
     }
 
     memcpy(status->ssid, sta_ap_info.ssid, sizeof(sta_ap_info.ssid));
+    status->ssid[sizeof(status->ssid) - 1] = '\0';
     status->rssi = sta_ap_info.rssi;
     status->authmode = sta_ap_info.authmode;
 
-    esp_netif_ip_info_t ip_info;
-    esp_netif_get_ip_info(esp_netif_sta, &ip_info);
-    status->ip4_addr = ip_info.ip;
+    esp_netif_ip_info_t ip_info = {0};
+    if (esp_netif_get_ip_info(esp_netif_sta, &ip_info) == ESP_OK) {
+        status->ip4_addr = ip_info.ip;
+    }
 
-    esp_netif_get_ip6_linklocal(esp_netif_sta, &status->ip6_addr);
+    if (esp_netif_get_ip6_linklocal(esp_netif_sta, &status->ip6_addr) != ESP_OK) {
+        memset(&status->ip6_addr, 0, sizeof(status->ip6_addr));
+    }
 }
 
 wifi_ap_record_t *wifi_scan(uint16_t *number) {

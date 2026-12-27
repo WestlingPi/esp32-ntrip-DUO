@@ -1096,8 +1096,8 @@ static esp_err_t status_get_handler(httpd_req_t *req) {
     }
 
     // WiFi
-    wifi_ap_status_t ap_status;
-    wifi_sta_status_t sta_status;
+    wifi_ap_status_t ap_status = {0};
+    wifi_sta_status_t sta_status = {0};
 
     wifi_ap_status(&ap_status);
     wifi_sta_status(&sta_status);
