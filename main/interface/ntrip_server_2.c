@@ -16,6 +16,8 @@
  */
 
 #include <stdbool.h>
+#include <errno.h>
+#include <string.h>
 #include <esp_log.h>
 #include <esp_event_base.h>
 #include <sys/socket.h>
@@ -25,6 +27,7 @@
 #include <retry.h>
 #include <stream_stats.h>
 #include <freertos/event_groups.h>
+#include <freertos/ringbuf.h>
 #include <freertos/semphr.h>
 #include <esp_ota_ops.h>
 #include <esp_app_format.h>
@@ -36,6 +39,8 @@
 static const char *TAG = "NTRIP_SERVER_2";
 
 #define BUFFER_SIZE 512
+#define TX_RINGBUF_SIZE 8192
+#define TX_CHUNK_SIZE 1024
 
 static const int CASTER_READY_BIT = BIT0;
 static const int DATA_READY_BIT = BIT1;
@@ -44,7 +49,10 @@ static const int DATA_SENT_BIT = BIT2;
 static int sock = -1;
 static SemaphoreHandle_t sock_mutex = NULL;
 
-static int data_keep_alive;
+static RingbufHandle_t tx_ringbuf = NULL;
+static volatile bool tx_overflow = false;
+
+static volatile int data_keep_alive;
 static EventGroupHandle_t server_event_group;
 
 static status_led_handle_t status_led = NULL;
@@ -52,6 +60,15 @@ static stream_stats_handle_t stream_stats = NULL;
 
 static TaskHandle_t server_task = NULL;
 static TaskHandle_t sleep_task = NULL;
+
+static void drain_tx_ringbuf(void) {
+    if (tx_ringbuf == NULL) return;
+    size_t item_size = 0;
+    void *item;
+    while ((item = xRingbufferReceiveUpTo(tx_ringbuf, &item_size, 0, TX_RINGBUF_SIZE)) != NULL) {
+        vRingbufferReturnItem(tx_ringbuf, item);
+    }
+}
 
 static void ntrip_server_uart_handler(void* handler_args, esp_event_base_t base, int32_t length, void* buffer) {
     EventBits_t event_bits = xEventGroupGetBits(server_event_group);
@@ -71,22 +88,11 @@ static void ntrip_server_uart_handler(void* handler_args, esp_event_base_t base,
     // Caster is connected and some data will be sent
     if ((event_bits & DATA_SENT_BIT) == 0) xEventGroupSetBits(server_event_group, DATA_SENT_BIT);
 
-    /* Snapshot the fd under the mutex — the actual write runs outside it
-     * because SO_SNDTIMEO can make write() block for up to 10 s. */
-    xSemaphoreTake(sock_mutex, portMAX_DELAY);
-    int current_sock = sock;
-    xSemaphoreGive(sock_mutex);
+    if (length <= 0 || tx_ringbuf == NULL) return;
 
-    if (current_sock < 0) return;  // sleep task already closed it
-
-    int sent = write(current_sock, buffer, length);
-    if (sent < 0) {
-        xSemaphoreTake(sock_mutex, portMAX_DELAY);
-        if (sock == current_sock) destroy_socket(&sock);  // avoid double-close
-        xSemaphoreGive(sock_mutex);
-        vTaskResume(server_task);
-    } else {
-        stream_stats_increment(stream_stats, 0, sent);
+    // Non-blocking enqueue so a stalled caster never blocks sys_evt (httpd, WiFi, or the other NTRIP server)
+    if (xRingbufferSend(tx_ringbuf, buffer, (size_t)length, 0) != pdTRUE) {
+        tx_overflow = true;
     }
 }
 
@@ -100,16 +106,23 @@ static void ntrip_server_sleep_task(void *ctx) {
         if (data_keep_alive >= NTRIP_KEEP_ALIVE_THRESHOLD) {
             EventBits_t bits = xEventGroupGetBits(server_event_group);
             if (bits & CASTER_READY_BIT) {
-                // Still connected but no UART data - force reconnect so we don't hold a stale connection
-                ESP_LOGW(TAG, "No data received by UART in %d seconds while connected, forcing reconnect", NTRIP_KEEP_ALIVE_THRESHOLD / 1000);
-                xEventGroupClearBits(server_event_group, CASTER_READY_BIT);
+                bool forced = false;
                 xSemaphoreTake(sock_mutex, portMAX_DELAY);
-                destroy_socket(&sock);
+                if (data_keep_alive >= NTRIP_KEEP_ALIVE_THRESHOLD &&
+                    (xEventGroupGetBits(server_event_group) & CASTER_READY_BIT)) {
+                    xEventGroupClearBits(server_event_group, CASTER_READY_BIT);
+                    if (sock >= 0) shutdown(sock, SHUT_RDWR);
+                    forced = true;
+                }
                 xSemaphoreGive(sock_mutex);
-                vTaskResume(server_task);
+                if (forced) {
+                    ESP_LOGW(TAG, "No data received by UART in %d seconds while connected, forcing reconnect", NTRIP_KEEP_ALIVE_THRESHOLD / 1000);
+                }
             }
-            xEventGroupClearBits(server_event_group, DATA_READY_BIT);
-            ESP_LOGW(TAG, "No data received by UART in %d seconds, will not reconnect to caster if disconnected", NTRIP_KEEP_ALIVE_THRESHOLD / 1000);
+            if (bits & DATA_READY_BIT) {
+                xEventGroupClearBits(server_event_group, DATA_READY_BIT);
+                ESP_LOGW(TAG, "No data received by UART in %d seconds, will not reconnect to caster if disconnected", NTRIP_KEEP_ALIVE_THRESHOLD / 1000);
+            }
         }
         data_keep_alive += NTRIP_KEEP_ALIVE_THRESHOLD / 10;
         vTaskDelay(pdMS_TO_TICKS(NTRIP_KEEP_ALIVE_THRESHOLD / 10));
@@ -119,6 +132,13 @@ static void ntrip_server_sleep_task(void *ctx) {
 static void ntrip_server_task(void *ctx) {
     sock_mutex = xSemaphoreCreateMutex();
     server_event_group = xEventGroupCreate();
+    tx_ringbuf = xRingbufferCreate(TX_RINGBUF_SIZE, RINGBUF_TYPE_BYTEBUF);
+    if (sock_mutex == NULL || server_event_group == NULL || tx_ringbuf == NULL) {
+        ESP_LOGE(TAG, "Could not allocate NTRIP server resources");
+        vTaskDelete(NULL);
+        return;
+    }
+
     uart_register_read_handler(ntrip_server_uart_handler);
     xTaskCreate(ntrip_server_sleep_task, "ntrip_server_2_sl", 6144, NULL, TASK_PRIORITY_INTERFACE, &sleep_task);
 
@@ -158,7 +178,10 @@ static void ntrip_server_task(void *ctx) {
 
         ESP_LOGI(TAG, "Connecting to %s:%d/%s", host, port, mountpoint);
         uart_nmea("$PESP,NTRIP,SRV2,CONNECTING,%s:%d,%s", host, port, mountpoint);
-        sock = connect_socket(host, port, SOCK_STREAM);
+        int new_sock = connect_socket(host, port, SOCK_STREAM);
+        xSemaphoreTake(sock_mutex, portMAX_DELAY);
+        sock = new_sock;
+        xSemaphoreGive(sock_mutex);
         ERROR_ACTION(TAG, sock == CONNECT_SOCKET_ERROR_RESOLVE, goto _error, "Could not resolve host");
         ERROR_ACTION(TAG, sock == CONNECT_SOCKET_ERROR_CONNECT, goto _error, "Could not connect to host");
         ERROR_ACTION(TAG, sock < 0, goto _error, "Could not configure socket options");
@@ -185,6 +208,9 @@ static void ntrip_server_task(void *ctx) {
                 "Could not connect to mountpoint: %s", status == NULL ? "HTTP response malformed" : status);
         free(status);
 
+        free(buffer);
+        buffer = NULL;
+
         ESP_LOGI(TAG, "Successfully connected to %s:%d/%s", host, port, mountpoint);
         ESP_LOGI(TAG, "Stack high water mark: %d bytes remaining", uxTaskGetStackHighWaterMark(NULL) * 4);
         uart_nmea("$PESP,NTRIP,SRV2,CONNECTED,%s:%d,%s", host, port, mountpoint);
@@ -193,11 +219,43 @@ static void ntrip_server_task(void *ctx) {
 
         if (status_led != NULL) status_led->active = true;
 
+        // Clear any stale bytes before accepting live UART chunks
+        drain_tx_ringbuf();
+        tx_overflow = false;
+
         // Connected
         xEventGroupSetBits(server_event_group, CASTER_READY_BIT);
 
-        // Await disconnect from UART handler
-        vTaskSuspend(NULL);
+        // Stream UART data from tx_ringbuf until socket error, TX overflow, or sleep_task watchdog
+        while (xEventGroupGetBits(server_event_group) & CASTER_READY_BIT) {
+            if (tx_overflow) {
+                ESP_LOGW(TAG, "TX buffer overflow (caster stalled), reconnecting");
+                break;
+            }
+
+            size_t item_size = 0;
+            uint8_t *item = (uint8_t *)xRingbufferReceiveUpTo(
+                    tx_ringbuf, &item_size, pdMS_TO_TICKS(500), TX_CHUNK_SIZE);
+            if (item == NULL) continue;
+
+            size_t offset = 0;
+            bool write_failed = false;
+            while (offset < item_size) {
+                int sent = write(sock, item + offset, item_size - offset);
+                if (sent <= 0) {
+                    ESP_LOGW(TAG, "Write to caster failed: %d %s", errno,
+                            (errno == EAGAIN || errno == EWOULDBLOCK) ? "Send timeout (10s)" : strerror(errno));
+                    write_failed = true;
+                    break;
+                }
+                stream_stats_increment(stream_stats, 0, sent);
+                offset += (size_t)sent;
+            }
+
+            vRingbufferReturnItem(tx_ringbuf, item);
+
+            if (write_failed) break;
+        }
 
         // Disconnected
         xEventGroupClearBits(server_event_group, CASTER_READY_BIT | DATA_SENT_BIT);
@@ -208,11 +266,14 @@ static void ntrip_server_task(void *ctx) {
         uart_nmea("$PESP,NTRIP,SRV2,DISCONNECTED,%s:%d,%s", host, port, mountpoint);
 
         _error:
-        vTaskSuspend(sleep_task);
+        xEventGroupClearBits(server_event_group, CASTER_READY_BIT);
 
         xSemaphoreTake(sock_mutex, portMAX_DELAY);
         destroy_socket(&sock);
+        vTaskSuspend(sleep_task);
         xSemaphoreGive(sock_mutex);
+
+        drain_tx_ringbuf();
 
         free(buffer);
         free(host);

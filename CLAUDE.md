@@ -86,8 +86,8 @@ www/
 
 | Task                     | Stack  | Priority | Notes                                  |
 |--------------------------|--------|----------|----------------------------------------|
-| `ntrip_server_task`      | 8192   | 5        | Main NTRIP loop, suspends after connect |
-| `ntrip_server_sl`        | 6144   | 5        | Monitors UART keepalive, wakes server  |
+| `ntrip_server_task`      | 8192   | 5        | Main NTRIP loop + non-blocking TX ringbuffer consumer |
+| `ntrip_server_sl`        | 6144   | 5        | Monitors UART keepalive, shuts down stale socket |
 | `ntrip_server_2_task`    | 8192   | 5        | Identical for second caster            |
 | `ntrip_server_2_sl`      | 6144   | 5        | Same as above                          |
 | `wifi_sta_reconnect`     | 4096   | 0        | WiFi reconnect on disconnect           |
@@ -99,20 +99,21 @@ www/
 ### NTRIP server flow
 
 ```text
-UART data → ntrip_server_uart_handler()
-              └─ sets DATA_READY_BIT
-              └─ writes to socket if CASTER_READY_BIT set
-              └─ calls destroy_socket() + vTaskResume(server_task) on write error
+UART data → ntrip_server_uart_handler()  [runs on sys_evt — never blocks]
+              └─ sets DATA_READY_BIT, resets data_keep_alive
+              └─ non-blocking push (timeout=0) into 8 KB per-server tx_ringbuf
+              └─ sets tx_overflow=true if ringbuffer is full
 
 ntrip_server_task (loop):
   retry_delay() → wait_for_ip() → connect_socket() → HTTP handshake
-  → set CASTER_READY_BIT → vTaskSuspend(NULL)   ← woken by UART handler or sleep task
-  → _error: vTaskSuspend(sleep_task) → destroy_socket() → loop
+  → drain tx_ringbuf → set CASTER_READY_BIT
+  → loop: xRingbufferReceiveUpTo() → write(sock) until error / overflow / watchdog
+  → _error: clear CASTER_READY_BIT → suspend sleep_task → destroy_socket() → drain → loop
 
 ntrip_server_sleep_task (loop):
   every 1s: data_keep_alive += 1000
   if >= NTRIP_KEEP_ALIVE_THRESHOLD (10000ms):
-    if CASTER_READY_BIT set → destroy_socket() + vTaskResume(server_task)
+    if CASTER_READY_BIT set → clear CASTER_READY_BIT + shutdown(sock, SHUT_RDWR)
     clear DATA_READY_BIT
 ```
 
