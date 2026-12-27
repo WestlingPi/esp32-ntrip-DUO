@@ -166,9 +166,11 @@ static void ntrip_server_task(void *ctx) {
         buffer = malloc(BUFFER_SIZE);
         ERROR_ACTION(TAG, buffer == NULL, goto _error, "Could not allocate NTRIP buffer");
 
+        const char *ver = esp_app_get_description()->version;
+        if (ver[0] == 'v') ver++;
         snprintf(buffer, BUFFER_SIZE, "SOURCE %s /%s" NEWLINE \
                 "Source-Agent: NTRIP %s/%s" NEWLINE \
-                NEWLINE, password, mountpoint, NTRIP_SERVER_NAME, &esp_app_get_description()->version[1]);
+                NEWLINE, password, mountpoint, NTRIP_SERVER_NAME, ver);
 
         int err = write(sock, buffer, strlen(buffer));
         ERROR_ACTION(TAG, err < 0, goto _error, "Could not send request to caster: %d %s", errno, strerror(errno));

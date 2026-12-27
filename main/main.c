@@ -180,7 +180,10 @@ void app_main()
 
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, "pool.ntp.org");
-    esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
+    // Use IMMED instead of SMOOTH: in ESP-IDF v6.1.1 on 32-bit targets,
+    // adjtime() truncates delta->tv_sec * 1e6 into 32-bit struct timex.offset,
+    // preventing cold-boot fallback to settimeofday().
+    esp_sntp_set_sync_mode(SNTP_SYNC_MODE_IMMED);
     esp_sntp_set_time_sync_notification_cb(sntp_time_set_handler);
     esp_sntp_init();
 
