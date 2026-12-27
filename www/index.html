@@ -775,24 +775,24 @@
                                 <div class="col-8">
                                     <label class="d-block">UART controller</label>
                                     <div class="btn-group btn-group-toggle d-flex" data-toggle="buttons">
-                                        <label class="btn btn-outline-secondary active">
-                                            <input type="radio" name="uart_num" value="0" checked> UART&nbsp;0
+                                        <label class="btn btn-outline-secondary">
+                                            <input type="radio" name="uart_num" value="0"> UART&nbsp;0
                                         </label>
                                         <label class="btn btn-outline-secondary">
                                             <input type="radio" name="uart_num" value="1"> UART&nbsp;1
                                         </label>
-                                        <label class="btn btn-outline-secondary">
-                                            <input type="radio" name="uart_num" value="2"> UART&nbsp;2
+                                        <label class="btn btn-outline-secondary active">
+                                            <input type="radio" name="uart_num" value="2" checked> UART&nbsp;2
                                         </label>
                                     </div>
                                 </div>
                                 <div class="col">
                                     <label>TX pin</label>
-                                    <input type="number" name="uart_tx_pin" class="form-control" placeholder="1" value="1" required>
+                                    <input type="number" name="uart_tx_pin" class="form-control" placeholder="17" value="17" required>
                                 </div>
                                 <div class="col">
                                     <label>RX pin</label>
-                                    <input type="number" name="uart_rx_pin" class="form-control" placeholder="3" value="3" required>
+                                    <input type="number" name="uart_rx_pin" class="form-control" placeholder="16" value="16" required>
                                 </div>
                             </div>
                             <div class="form-row mb-3">
@@ -880,6 +880,11 @@
                                 </div>
                             </div>
                             <hr class="my-4">
+                            <div class="form-group mb-3">
+                                <label for="uart_boot_cmd">Boot Commands (sent on every ESP32 boot)</label>
+                                <textarea id="uart_boot_cmd" name="uart_boot_cmd" class="form-control text-monospace" rows="3" maxlength="256" placeholder="$PAIR434,1*24&#10;$PAIR432,1*22"></textarea>
+                                <small class="form-text text-muted">One command per line (CRLF appended automatically). Defaults enable RTCM 1005 + MSM7 on Quectel LC29H(BS). Clear to disable (e.g. for Unicore UM980).</small>
+                            </div>
                             <div class="row">
                                 <div class="col">
                                     <label>Serial Command</label>

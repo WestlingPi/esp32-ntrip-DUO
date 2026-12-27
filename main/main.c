@@ -15,6 +15,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
 #include <web_server.h>
 #include <log.h>
 #include <status_led.h>
@@ -59,6 +60,35 @@ static void reset_button_task(void *pvParam) {
             }
         }
     }
+}
+
+static void send_uart_boot_commands(void) {
+    char *boot_cmds = NULL;
+    if (config_get_str_blob_alloc(CONF_ITEM(KEY_CONFIG_UART_BOOT_CMD), (void **) &boot_cmds) != ESP_OK || boot_cmds == NULL) {
+        return;
+    }
+
+    char *p = boot_cmds;
+    while (*p != '\0') {
+        while (*p == '\r' || *p == '\n' || *p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+
+        char *end = p;
+        while (*end != '\0' && *end != '\r' && *end != '\n') end++;
+        size_t len = (size_t)(end - p);
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+
+        if (len > 0) {
+            ESP_LOGI(TAG, "Sending UART boot command: %.*s", (int)len, p);
+            uart_write(p, len);
+            uart_write("\r\n", 2);
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+
+        p = (*end == '\0') ? end : end + 1;
+    }
+
+    free(boot_cmds);
 }
 
 static void sntp_time_set_handler(struct timeval *tv) {
@@ -113,11 +143,9 @@ void app_main()
 
     vTaskDelay(pdMS_TO_TICKS(2500));
 
-    // LC29H(BS) reverts $PAIR432,1 (MSM7) back to MSM4 on cold power cycle even
-    // after $PQTMSAVEPAR*5A. Re-apply ARP 1005 + MSM7 on every boot once settled.
-    ESP_LOGI(TAG, "Sending LC29H(BS) boot config: ARP 1005 ($PAIR434,1) + MSM7 ($PAIR432,1)");
-    static const char lc29h_boot_cmds[] = "$PAIR434,1*24\r\n$PAIR432,1*22\r\n";
-    uart_write((char *)lc29h_boot_cmds, sizeof(lc29h_boot_cmds) - 1);
+    // Send configured UART boot commands (default: LC29H(BS) ARP 1005 + MSM7;
+    // configurable or cleared in Web UI for receivers like UM980).
+    send_uart_boot_commands();
 
     status_led->interval = 100;
     status_led->duration = 1000;
