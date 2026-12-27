@@ -2,31 +2,32 @@
 
 ## Project overview
 
-Dual NTRIP source station firmware for ESP32. Reads RTCM correction data from a GNSS receiver (Unicore UM980) via UART and pushes it simultaneously to two NTRIP casters (RTK2go and Onocoy). Includes a web UI for configuration, live logging, OTA firmware updates, and remote diagnostics.
+Dual NTRIP source station firmware for ESP32. Reads RTCM correction data from a GNSS base receiver (e.g., Quectel/Waveshare LC29H(BS) or Unicore UM980) via UART and pushes it simultaneously to two NTRIP casters (e.g., Onocoy and RTK2go / local caster). Includes a web UI for configuration, live logging, OTA firmware updates, and remote diagnostics.
 
 Based on [nebkat/esp32-xbee](https://github.com/nebkat/esp32-xbee), modified to add dual NTRIP output, OTA, improved stability, and remote diagnostics.
 
 **Device:** ESP32 (4MB flash), deployed remotely — no serial access in normal operation.
-**GNSS receiver:** Unicore UM980, connected via UART, outputs RTCM3 corrections.
+**GNSS receiver:** Connected via UART (`UART2`, `GPIO17` TX / `GPIO16` RX, `115200` baud by default), outputs RTCM3 corrections. Supports configurable UART boot commands (`uart_boot_cmd`, defaulting to `LC29H(BS)` ARP 1005 + MSM7; leave blank for `UM980`).
 
 ---
 
 ## Build system
 
-- **ESP-IDF v5.4.x** (pure CMake, not PlatformIO)
-- IDF installed at: `C:\Users\WIN-7\esp\v5.4\esp-idf`
-- Build via VSCode with ESP-IDF extension or CMD with IDF environment active
+- **ESP-IDF v6.1.1** (pure CMake + `espressif/cjson` via `main/idf_component.yml`, picolibc libc, not PlatformIO)
+- Recommended build via Docker (`espressif/idf:v6.1.1`) or native ESP-IDF v6.1.1 environment (VS Code ESP-IDF extension, Linux shell, or Windows CMD/PowerShell)
 - **Do not attempt to build from Git Bash** — ESP-IDF does not support MSYS/MinGW
 
-```cmd
+```bash
 idf.py build
-idf.py flash   # USB only — used for initial flash or partition table changes
+idf.py merge-bin -o ESP32-NTRIP-DUO-flash.bin
+idf.py flash   # USB only — used for initial flash, www.bin, or partition table changes
 ```
 
-OTA updates (normal workflow after initial flash):
+OTA updates (normal workflow after initial flash when `www/` has not changed):
 
-- Build → `build\esp32-xbee.bin`
+- Build → `build/esp32-xbee.bin`
 - Upload at `http://<device-ip>/ota`
+- Note: `/ota` updates only the app partition, not the `www` SPIFFS partition (`0x210000`). Flash `0x210000 build/www.bin` over USB when `www/` changes.
 
 ---
 
@@ -164,7 +165,7 @@ Since the device is deployed remotely with no serial access:
 ## Common pitfalls
 
 - **SHA256 mismatch on coredump:** Core dump captured with old firmware, but ELF is from new build. Either use `--force` flag or rebuild from the commit that was running at crash time.
-- **"11 No more processes":** errno 11 = EAGAIN in newlib. Means socket recv timed out (10s). Not a real error, just the caster not responding.
+- **"11 No more processes" / EAGAIN:** `errno 11` = `EAGAIN` (picolibc/newlib). Means socket recv timed out (10s). Not a real error, just the caster not responding.
 - **www file not served:** Check that both the plain file and `.gz` version exist in `www/`. SPIFFS has a 1MB limit — check total size before adding large files.
 - **Stack overflow:** Any task that calls ESP_LOGX needs ≥4096 bytes stack due to `log_vprintf()` using 512B stack buffer. Never set interface task stacks below 4096.
 - **Partition table change:** Requires USB flash (`idf.py flash`). Cannot be done via OTA. After changing `partitions.csv`, rebuild and physically flash once.
@@ -187,6 +188,8 @@ ERROR_ACTION(TAG, sock < 0, goto _error, "Could not connect: %d", errno);
 
 ## Hardware notes
 
-- **Power supply:** Shared USB-C 5V rail between ESP32 and UM980. Known issue: voltage sag during WiFi TX + GNSS reacquisition spikes. Fix: 470µF + 100nF capacitors across 5V rail at UM980 power pins (16V rated).
-- **GNSS receiver:** Unicore UM980 — must be in BASE mode (`MODE BASE` or `MODE BASE <lat> <lon> <alt>`) for RTCM output. Uses `SAVECONFIG` to persist settings.
+- **Power supply:** Shared 5V rail between ESP32 and GNSS module. Known issue: voltage sag during WiFi TX + GNSS reacquisition spikes. Fix: 470µF (105°C) + 100nF (X7R) decoupling capacitors across 5V/GND at the GNSS power pins (16V rated).
+- **GNSS receivers:**
+  - **Quectel/Waveshare LC29H(BS):** Requires `$PAIR434,1*24` + `$PAIR432,1*22` on boot because MSM7 reverts to MSM4 after a power cycle even after `$PQTMSAVEPAR*5A`. Configured by default via `uart_boot_cmd` in the Web UI.
+  - **Unicore UM980:** Must be in BASE mode (`MODE BASE` or `MODE BASE <lat> <lon> <alt>`) for RTCM output and persists settings via `SAVECONFIG`. Clear `uart_boot_cmd` in the Web UI when using UM980.
 - **GPIO0:** Long press (>5s) triggers factory reset (config wipe + restart).

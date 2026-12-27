@@ -19,8 +19,8 @@
 #include <esp_wifi.h>
 #include <esp_log.h>
 #include <string.h>
-#include <lwip/apps/mdns.h>
 #include <math.h>
+#include <esp_mac.h>
 #include <driver/gpio.h>
 #include <sys/param.h>
 #include <tasks.h>
@@ -31,7 +31,6 @@
 #include <esp_netif_ip_addr.h>
 #include "wifi.h"
 #include "config.h"
-#include "rom/ets_sys.h"
 
 static const char *TAG = "WIFI";
 
@@ -235,7 +234,7 @@ static void handle_sta_lost_ip(void *esp_netif, esp_event_base_t base, int32_t e
 static void handle_ap_sta_ip_assigned(void *esp_netif, esp_event_base_t base, int32_t event_id, void *event_data) {
     const ip_event_assigned_ip_to_client_t *event = (const ip_event_assigned_ip_to_client_t *) event_data;
 
-    ESP_LOGI(TAG, "IP_EVENT_AP_STAIPASSIGNED: ip: " IPSTR, IP2STR(&event->ip));
+    ESP_LOGI(TAG, "IP_EVENT_ASSIGNED_IP_TO_CLIENT: ip: " IPSTR, IP2STR(&event->ip));
     uart_nmea("$PESP,WIFI,AP,STA_IP_ASSIGNED," IPSTR, IP2STR(&event->ip));
 }
 

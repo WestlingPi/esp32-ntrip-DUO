@@ -11,7 +11,7 @@ on:
       - 'CMakeLists.txt'
       - 'sdkconfig'
       - 'sdkconfig.defaults'
-      - 'main/idf_component.yml'
+      - 'dependencies.lock'
   pull_request:
     branches: [master]
     paths:
@@ -22,7 +22,7 @@ on:
       - 'CMakeLists.txt'
       - 'sdkconfig'
       - 'sdkconfig.defaults'
-      - 'main/idf_component.yml'
+      - 'dependencies.lock'
 
 jobs:
   build:

@@ -22,7 +22,6 @@
 #include <sys/param.h>
 #include <esp_vfs.h>
 #include <esp_spiffs.h>
-#include <lwip/apps/mdns.h>
 #include <config.h>
 #include <log.h>
 #include <core_dump.h>
@@ -34,7 +33,7 @@
 #include <esp_rom_md5.h>
 #include <esp_wifi_ap_get_sta_list.h>
 #include <stream_stats.h>
-#include <esp32/rom/crc.h>
+#include <esp_rom_crc.h>
 #include <lwip/sockets.h>
 #include <esp_timer.h>
 #include <esp_system.h>
@@ -474,8 +473,8 @@ static esp_err_t ota_bootstrap_otadata_partition(void)
     slot0->ota_seq   = 1U;
     memset(slot0->seq_label, 0x00, sizeof(slot0->seq_label));
     slot0->ota_state = 0xFFFFFFFFU;
-    slot0->crc = crc32_le(0xFFFFFFFFU, (const uint8_t *)slot0,
-                          (uint32_t)((uint8_t *)&slot0->crc - (uint8_t *)slot0));
+    slot0->crc = esp_rom_crc32_le(0xFFFFFFFFU, (const uint8_t *)slot0,
+                                  (uint32_t)((uint8_t *)&slot0->crc - (uint8_t *)slot0));
 
     err = esp_flash_erase_region(NULL, 0x340000U, 0x2000U);
     if (err == ESP_OK) err = esp_flash_write(NULL, otd_buf, 0x340000U, 0x2000U);
@@ -765,7 +764,7 @@ static esp_err_t file_get_handler(httpd_req_t *req) {
             return ESP_FAIL;
         }
 
-        crc = crc32_le(crc, (const uint8_t *)buffer, length);
+        crc = esp_rom_crc32_le(crc, (const uint8_t *)buffer, length);
     } while (length != 0);
 
     fclose(fd);
